@@ -25,6 +25,7 @@ import {
 import Papa from 'papaparse';
 import { importEntries, upsertProfile } from '../data/journalDb.js';
 import TopNavBar from '../components/TopNavBar.jsx';
+import DriveCard from '../components/DriveCard.jsx';
 import { getUserInitials } from '../utils/user.js';
 
 function escapeHtml(text) {
@@ -91,7 +92,7 @@ async function parseCsvFile(file) {
   return rows;
 }
 
-export default function ProfilePage({ user, profile, onBack }) {
+export default function ProfilePage({ user, profile, drive, onBack }) {
   const { t, i18n } = useTranslation();
 
   const [isEmailVerified, setIsEmailVerified] = useState(Boolean(user?.emailVerified));
@@ -339,6 +340,8 @@ export default function ProfilePage({ user, profile, onBack }) {
           </Card>
 
           <Divider />
+
+          {drive.available && <DriveCard drive={drive} />}
 
           <Card>
             <CardHeader title={t('profile.import.title')} />

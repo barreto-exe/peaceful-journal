@@ -16,6 +16,10 @@ export default [
         window: 'readonly',
         document: 'readonly',
         localStorage: 'readonly',
+        fetch: 'readonly',
+        setTimeout: 'readonly',
+        TextEncoder: 'readonly',
+        URLSearchParams: 'readonly',
       },
       parserOptions: {
         ecmaFeatures: {
@@ -37,6 +41,15 @@ export default [
     settings: {
       react: {
         version: 'detect',
+      },
+    },
+  },
+  {
+    files: ['test/**/*.js'],
+    languageOptions: {
+      globals: {
+        Response: 'readonly',
+        URL: 'readonly',
       },
     },
   },

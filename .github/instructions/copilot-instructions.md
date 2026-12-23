@@ -6,7 +6,7 @@
 - **Login/Signup page**: [src/pages/LoginPage.jsx](src/pages/LoginPage.jsx) toggles between login and signup, uses `signInWithEmailAndPassword` / `createUserWithEmailAndPassword`, surfaces Firebase error messages verbatim, and calls the optional `onSuccess` callback (currently a no-op in `App`). Password field includes show/hide toggle via `InputAdornment`.
 - **Styling conventions**: Centralized MUI theme (light) with primary `#2f6f8f`, secondary `#f9a826`, rounded corners (12px), and button `textTransform: none`. Prefer MUI layout primitives (`Box`, `Stack`, `Container`, `Card`). Typography uses Segoe UI/Helvetica stack.
 - **State patterns**: Hooks-only, no global state/store. Auth + profile subscription live in `App` and are passed down as props. Keep side effects inside `useEffect` with cleanups. Prefer "derive via `useMemo`" for computed UI state.
-- **Environment setup**: Copy `.env.example` → `.env` (not tracked). Required vars: `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_DATABASE_URL`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_STORAGE_BUCKET`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_APP_ID`.
+- **Environment setup**: Copy `.env.example` → `.env` (not tracked). Required vars: `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_DATABASE_URL`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_STORAGE_BUCKET`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_APP_ID`. Optional: `VITE_GOOGLE_CLIENT_ID` (hides the Google Drive copy when missing).
 - **Build/run**: `npm ci`, `npm run dev` for local, `npm run build` for production bundle, `npm run preview` to serve the built app, `npm run lint` for ESLint (React 9 config + hooks + react-refresh plugins).
 - **Hosting config**: [firebase.json](firebase.json) rewrites everything to `index.html` and serves `dist`; [vite.config.js](vite.config.js) is default react plugin config.
 - **Database + schema**: Realtime DB is used. See [src/data/journalDb.js](src/data/journalDb.js) and [database.rules.json](database.rules.json).
@@ -17,9 +17,11 @@
 - **Deployment manual**: `firebase deploy --only hosting` after `npm run build` (requires local Firebase CLI auth and matching project).
 - **Journal UI**: [src/pages/JournalPage.jsx](src/pages/JournalPage.jsx) provides the core journaling experience: calendar drawer (MUI X date pickers), tag filtering + global tag rename, entry list + editor view, two-step confirm dialogs for destructive actions.
 - **Rich text**: [src/components/RichTextEditor.jsx](src/components/RichTextEditor.jsx) is TipTap-based (StarterKit + Underline + Link) and is used by the entry editor.
+- **Google Drive copy**: [src/hooks/useDriveSync.js](src/hooks/useDriveSync.js) (mounted in `App`, passed down as `drive`) keeps one Google Doc per month in the user's Drive so AI assistants can read it. One-way, browser-only, `drive.file` scope. The token stays in memory and the Google window must only open from a click. Only saved fields are exported, never `draft`/`autosaves`. Changing the HTML in [src/data/driveExport.js](src/data/driveExport.js) re-uploads every month.
 - **Dialogs**: [src/hooks/useTwoStepDialog.js](src/hooks/useTwoStepDialog.js) + [src/components/TwoStepConfirmDialog.jsx](src/components/TwoStepConfirmDialog.jsx) implement consistent 2-step confirmation UX.
 - **Error handling**: Firebase Auth errors are shown directly in the auth/profile forms; keep errors user-safe (avoid leaking secrets) and prefer surfacing `e?.message`.
 - **Extending UI**: Add new screens under `src/pages/` and route via `view` state in [src/App.jsx](src/App.jsx) (still no router). Reuse the theme palette and spacing.
 - **Auth guard pattern**: Components may render briefly with `user === null`; gate effects and DB calls on `user?.uid`.
 - **Internationalization**: i18next resources live in [src/i18n.js](src/i18n.js). UI language is stored in `localStorage` key `pj.lang` and can also be driven from `profile.locale`.
-- **Known gaps**: No tests and no router. Keep code lean and prefer simple prop drilling over new state managers unless complexity increases.
+- **Tests**: `npm test` (`node:test`, [test/](test)) covers the Google Drive copy only.
+- **Known gaps**: No UI tests and no router. Keep code lean and prefer simple prop drilling over new state managers unless complexity increases.

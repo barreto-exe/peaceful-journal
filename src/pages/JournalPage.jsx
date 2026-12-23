@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
   Button,
   Box,
   Drawer,
@@ -50,6 +51,7 @@ const drawerWidth = 360;
 export default function JournalPage({
   user,
   profile,
+  drive,
   onLogout,
   onOpenProfile,
   onOpenAbout,
@@ -793,6 +795,20 @@ export default function JournalPage({
         sx={{ flex: 1, p: { xs: 0, sm: 2 }, display: 'flex', flexDirection: 'column' }}
       >
         <Toolbar />
+
+        {!selectedEntry && drive.connected && drive.status === 'needsClick' ? (
+          <Alert
+            severity="info"
+            sx={{ m: { xs: 2, sm: 0 }, mb: { sm: 2 } }}
+            action={(
+              <Button color="inherit" size="small" onClick={drive.syncNow}>
+                {t('drive.update')}
+              </Button>
+            )}
+          >
+            {drive.error || t('drive.pending')}
+          </Alert>
+        ) : null}
 
         {!selectedEntry ? (
           <EntryListView

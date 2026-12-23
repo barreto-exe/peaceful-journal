@@ -7,6 +7,7 @@ import { subscribeProfile } from './data/journalDb.js';
 import ProfilePage from './pages/ProfilePage.jsx';
 import AboutPage from './pages/AboutPage.jsx';
 import { useTranslation } from 'react-i18next';
+import { useDriveSync } from './hooks/useDriveSync.js';
 
 export default function App() {
   const { i18n } = useTranslation();
@@ -17,6 +18,7 @@ export default function App() {
   const [view, setView] = useState('journal');
   const backHandlerRef = useRef(null);
   const viewRef = useRef(view);
+  const drive = useDriveSync(user?.uid);
 
   useEffect(() => {
     viewRef.current = view;
@@ -110,6 +112,7 @@ export default function App() {
       <ProfilePage
         user={user}
         profile={profile}
+        drive={drive}
         onBack={() => setView('journal')}
       />
     );
@@ -129,6 +132,7 @@ export default function App() {
     <JournalPage
       user={user}
       profile={profile}
+      drive={drive}
       onLogout={handleLogout}
       onOpenProfile={() => setView('profile')}
       onOpenAbout={() => setView('about')}
