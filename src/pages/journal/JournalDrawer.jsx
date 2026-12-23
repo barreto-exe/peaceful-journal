@@ -43,7 +43,7 @@ function EntryDay(props) {
         sx={[
           other.sx,
           { fontSize: '0.875rem', fontVariantNumeric: 'tabular-nums' },
-          outsideCurrentMonth ? { color: 'text.disabled' } : null,
+          outsideCurrentMonth ? { color: 'text.secondary' } : null,
         ]}
       />
     </Box>

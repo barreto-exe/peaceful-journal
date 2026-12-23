@@ -15,23 +15,41 @@ const OPTIONS = [
   { value: 'system', labelKey: 'nav.themeSystem', Icon: SettingsBrightnessIcon },
 ];
 
-/** How long the pointer may rest inside the safe area before the submenu closes. */
-const SAFE_AREA_REST_MS = 350;
+/** A pointer that rests this long on the way is not heading to the submenu any more. */
+const REST_CHECK_MS = 50;
 
-function isInTriangle(p, a, b, c) {
-  const side = (p1, p2) => (p.x - p2.x) * (p1.y - p2.y) - (p1.x - p2.x) * (p.y - p2.y);
-  const d1 = side(a, b);
-  const d2 = side(b, c);
-  const d3 = side(c, a);
-  return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0));
+/** Ray casting: is the point inside the polygon? */
+function isInPolygon(point, polygon) {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i, i += 1) {
+    const a = polygon[i];
+    const b = polygon[j];
+    const crosses = a.y > point.y !== b.y > point.y;
+    if (crosses && point.x < ((b.x - a.x) * (point.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+}
+
+/** Five points: where the pointer left the trigger plus the four corners of the submenu. */
+function getTravelArea(from, rect) {
+  const opensLeft = rect.left < from.x;
+  const near = opensLeft ? rect.right : rect.left;
+  const far = opensLeft ? rect.left : rect.right;
+  return [
+    from,
+    { x: near, y: rect.top },
+    { x: far, y: rect.top },
+    { x: far, y: rect.bottom },
+    { x: near, y: rect.bottom },
+  ];
 }
 
 /**
  * "Appearance" entry with a submenu that opens on hover, tap or arrow key.
  *
- * While the pointer travels diagonally towards the submenu it crosses other
- * items; the triangle between the pointer's last position on this item and the
- * near edge of the submenu is treated as safe, so the submenu stays open.
+ * On the way to the submenu the pointer crosses other items. The submenu stays
+ * open while the pointer keeps moving inside the area between the two; if it
+ * stops there, the submenu closes so the item under the pointer is not blocked.
  *
  * Extra props come from MenuList (roving focus) and must reach the MenuItem.
  */
@@ -66,15 +84,8 @@ export default function AppearanceMenuItem({ onDone, ...menuItemProps }) {
       const from = lastPointRef.current;
       const rect = submenu?.getBoundingClientRect();
       if (from && rect) {
-        const nearX = rect.left > from.x ? rect.left : rect.right;
-        const isSafe = isInTriangle(
-          point,
-          from,
-          { x: nearX, y: rect.top - 8 },
-          { x: nearX, y: rect.bottom + 8 },
-        );
-        if (isSafe) {
-          restTimer = globalThis.setTimeout(close, SAFE_AREA_REST_MS);
+        if (isInPolygon(point, getTravelArea(from, rect))) {
+          restTimer = globalThis.setTimeout(close, REST_CHECK_MS);
           return;
         }
       }
