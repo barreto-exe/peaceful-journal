@@ -5,12 +5,25 @@ import {
   Box,
   Button,
   IconButton,
+  ListItemIcon,
   Menu,
   MenuItem,
   Toolbar,
   Typography,
 } from '@mui/material';
+import AppearanceMenuItem from './AppearanceMenuItem.jsx';
+import SkyMark from './SkyMark.jsx';
 
+/**
+ * @param {{
+ *  title: string,
+ *  onTitleClick?: () => void,
+ *  left?: import('react').ReactNode,
+ *  avatarText?: string,
+ *  avatarAriaLabel?: string,
+ *  menuItems?: Array<{ key: string, label?: string, icon?: import('react').ReactNode, onClick?: () => void }> | null,
+ * }} props - the item with key `appearance` renders the theme submenu
+ */
 export default function TopNavBar({
   title,
   onTitleClick,
@@ -20,92 +33,100 @@ export default function TopNavBar({
   menuItems,
 }) {
   const [anchorEl, setAnchorEl] = useState(null);
-  const menuOpen = Boolean(anchorEl);
-
-  const hasMenu = Boolean(menuItems?.length);
+  const closeMenu = () => setAnchorEl(null);
 
   const brandTitle = (
-    <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 1, minWidth: 0, px: 1 }}>
-      <Box
-        component="span"
-        role="img"
-        aria-label="sun"
-        sx={{ fontSize: '1.35rem', lineHeight: 1, flexShrink: 0 }}
-      >
-        ☀️
-      </Box>
+    <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
+      <SkyMark />
       <Typography variant="h6" component="span" noWrap sx={{ minWidth: 0 }}>
         {title}
       </Typography>
     </Box>
   );
 
+  const avatar = (
+    <Avatar
+      sx={{
+        bgcolor: 'secondary.main',
+        color: 'secondary.contrastText',
+        width: 36,
+        height: 36,
+        fontSize: '0.95rem',
+        fontWeight: 600,
+      }}
+    >
+      {avatarText}
+    </Avatar>
+  );
+
   return (
-    <AppBar position="fixed" color="primary" sx={{ zIndex: (t) => t.zIndex.drawer + 1 }}>
+    <AppBar
+      position="fixed"
+      color="transparent"
+      elevation={0}
+      sx={{
+        zIndex: (t) => t.zIndex.drawer + 1,
+        bgcolor: 'background.default',
+        borderBottom: 1,
+        borderColor: 'divider',
+        viewTransitionName: 'pj-appbar',
+      }}
+    >
       <Toolbar sx={{ gap: 1 }}>
         {left || null}
 
-        {onTitleClick ? (
-          <Box sx={{ flexGrow: 1, display: 'flex' }}>
-            <Button color="inherit" onClick={onTitleClick} sx={{ px: 0, minWidth: 0 }}>
+        <Box sx={{ flexGrow: 1, minWidth: 0, display: 'flex' }}>
+          {onTitleClick ? (
+            <Button color="inherit" onClick={onTitleClick} sx={{ px: 1, ml: -1, minWidth: 0 }}>
               {brandTitle}
             </Button>
-          </Box>
-        ) : (
-          <Box sx={{ flexGrow: 1, minWidth: 0 }}>
-            {brandTitle}
-          </Box>
-        )}
+          ) : (
+            brandTitle
+          )}
+        </Box>
 
-        {avatarText ? (
-          <Box>
+        {avatarText && menuItems?.length ? (
+          <>
             <IconButton
-              color="inherit"
-              onClick={(e) => (hasMenu ? setAnchorEl(e.currentTarget) : undefined)}
+              onClick={(e) => setAnchorEl(e.currentTarget)}
               aria-label={avatarAriaLabel}
-              disabled={!hasMenu}
+              aria-haspopup="menu"
+              aria-expanded={Boolean(anchorEl)}
+              sx={{ mr: -1 }}
             >
-              <Avatar
-                sx={{
-                  bgcolor: 'secondary.main',
-                  color: 'common.white',
-                  width: 40,
-                  height: 40,
-                  fontWeight: 400,
-                  lineHeight: 1,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                {avatarText}
-              </Avatar>
+              {avatar}
             </IconButton>
-
-            {hasMenu && (
-              <Menu
-                anchorEl={anchorEl}
-                open={menuOpen}
-                onClose={() => setAnchorEl(null)}
-                anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-                transformOrigin={{ vertical: 'top', horizontal: 'right' }}
-              >
-                {menuItems.map((item) => (
+            <Menu
+              anchorEl={anchorEl}
+              open={Boolean(anchorEl)}
+              onClose={closeMenu}
+              // The appearance submenu takes focus outside of this menu's paper.
+              disableEnforceFocus
+              anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+              transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+              slotProps={{ paper: { sx: { minWidth: 190 } } }}
+            >
+              {menuItems.map((item) =>
+                item.key === 'appearance' ? (
+                  <AppearanceMenuItem key={item.key} onDone={closeMenu} />
+                ) : (
                   <MenuItem
                     key={item.key}
                     onClick={() => {
-                      setAnchorEl(null);
+                      closeMenu();
                       item.onClick();
                     }}
                   >
-                    {item.icon}
+                    <ListItemIcon>{item.icon}</ListItemIcon>
                     {item.label}
                   </MenuItem>
-                ))}
-              </Menu>
-            )}
-          </Box>
+                ),
+              )}
+            </Menu>
+          </>
         ) : null}
+
+        {avatarText && !menuItems?.length ? <Box aria-hidden="true">{avatar}</Box> : null}
       </Toolbar>
     </AppBar>
   );

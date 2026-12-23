@@ -7,6 +7,9 @@ import { subscribeProfile } from './data/journalDb.js';
 import ProfilePage from './pages/ProfilePage.jsx';
 import AboutPage from './pages/AboutPage.jsx';
 import { useTranslation } from 'react-i18next';
+import { Box } from '@mui/material';
+import SkyMark from './components/SkyMark.jsx';
+import { withViewTransition } from './utils/viewTransition.js';
 
 export default function App() {
   const { i18n } = useTranslation();
@@ -14,13 +17,17 @@ export default function App() {
   const [checkingAuth, setCheckingAuth] = useState(true);
   const hasSession = Boolean(user);
   const [profile, setProfile] = useState(null);
-  const [view, setView] = useState('journal');
+  const [view, setViewState] = useState('journal');
   const backHandlerRef = useRef(null);
   const viewRef = useRef(view);
 
   useEffect(() => {
     viewRef.current = view;
   }, [view]);
+
+  const setView = useCallback((next) => {
+    void withViewTransition(() => setViewState(next), () => window.scrollTo(0, 0));
+  }, []);
 
   const registerBackHandler = useCallback((handler) => {
     backHandlerRef.current = handler;
@@ -30,6 +37,10 @@ export default function App() {
       }
     };
   }, []);
+
+  useEffect(() => {
+    document.documentElement.lang = i18n.language;
+  }, [i18n.language]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.history?.pushState) return undefined;
@@ -63,7 +74,7 @@ export default function App() {
 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, []);
+  }, [setView]);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (current) => {
@@ -96,7 +107,20 @@ export default function App() {
   };
 
   if (checkingAuth) {
-    return null;
+    return (
+      <Box
+        aria-hidden="true"
+        sx={{
+          minHeight: '100vh',
+          display: 'grid',
+          placeItems: 'center',
+          // Only shows up if the session takes a moment to resolve.
+          animation: 'pjFadeIn 400ms 300ms ease both',
+        }}
+      >
+        <SkyMark size={56} />
+      </Box>
+    );
   }
 
   if (!hasSession) {

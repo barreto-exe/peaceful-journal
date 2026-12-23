@@ -1,20 +1,21 @@
 import {
   Box,
-  Badge,
   Button,
   Chip,
   Divider,
+  InputAdornment,
   TextField,
   Typography,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
-import EditIcon from '@mui/icons-material/Edit';
+import EditIcon from '@mui/icons-material/EditOutlined';
+import SearchIcon from '@mui/icons-material/Search';
 import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
 import { DateCalendar } from '@mui/x-date-pickers/DateCalendar';
 import { AdapterDayjs } from '@mui/x-date-pickers/AdapterDayjs';
 import { PickersDay } from '@mui/x-date-pickers/PickersDay';
-import { formatDateKey } from '../../data/journalDb.js';
 import { useMemo, useState } from 'react';
+import { getDayMarkSx } from './dayStreak.js';
 
 /**
  * @typedef {import('dayjs').Dayjs} Dayjs
@@ -25,7 +26,7 @@ import { useMemo, useState } from 'react';
  *  daysWithEntries?: Set<string>,
  * }} props
  */
-function EntryDotDay(props) {
+function EntryDay(props) {
   const {
     day,
     outsideCurrentMonth,
@@ -33,31 +34,19 @@ function EntryDotDay(props) {
     ...other
   } = props;
 
-  const dateKey = formatDateKey(day.toDate());
-  const hasEntry = Boolean(daysWithEntries?.has(dateKey));
-
   return (
-    <Badge
-      overlap="circular"
-      variant="dot"
-      invisible={!hasEntry}
-      sx={{
-        '& .MuiBadge-badge': {
-          bgcolor: 'secondary.main',
-          color: 'secondary.main',
-        },
-      }}
-    >
+    <Box sx={{ position: 'relative', ...getDayMarkSx(day, daysWithEntries, { gap: '2px', bottom: 0 }) }}>
       <PickersDay
         day={day}
         outsideCurrentMonth={outsideCurrentMonth}
         {...other}
         sx={[
           other.sx,
+          { fontSize: '0.875rem', fontVariantNumeric: 'tabular-nums' },
           outsideCurrentMonth ? { color: 'text.disabled' } : null,
         ]}
       />
-    </Badge>
+    </Box>
   );
 }
 
@@ -113,7 +102,7 @@ export default function JournalDrawer({
       <Box sx={{ p: 2 }}>
         <Button
           fullWidth
-          sx={{ mt: 1 }}
+          size="large"
           variant="contained"
           startIcon={<AddIcon />}
           onClick={onCreateEntry}
@@ -121,18 +110,13 @@ export default function JournalDrawer({
           {t('journal.createEntry')}
         </Button>
 
-        <Divider sx={{ my: 2 }} />
-
-        <Button fullWidth variant="outlined" onClick={onToday}>
-          {t('journal.today')}
-        </Button>
-
         <LocalizationProvider dateAdapter={AdapterDayjs} adapterLocale={locale}>
           <DateCalendar
             value={selectedDay}
             onChange={(v) => v && onSelectDay(v)}
             showDaysOutsideCurrentMonth
-            slots={{ day: EntryDotDay }}
+            sx={{ width: '100%', mt: 2, height: 'auto', maxHeight: 'none', '& .MuiDayCalendar-slideTransition': { minHeight: 240 } }}
+            slots={{ day: EntryDay }}
             slotProps={{
               calendarHeader: { sx: { textTransform: 'capitalize' } },
               day: { daysWithEntries },
@@ -140,9 +124,13 @@ export default function JournalDrawer({
           />
         </LocalizationProvider>
 
-        <Divider sx={{ mb: 2, mt: -3 }} />
+        <Button fullWidth onClick={onToday}>
+          {t('journal.goToToday')}
+        </Button>
 
-        <Typography variant="subtitle2" color="text.secondary" sx={{ mb: 1 }}>
+        <Divider sx={{ my: 2 }} />
+
+        <Typography variant="subtitle1" component="h2" sx={{ mb: 1, fontWeight: 600 }}>
           {t('journal.tagsLabel')}
         </Typography>
 
@@ -152,6 +140,14 @@ export default function JournalDrawer({
           value={tagQuery}
           onChange={(e) => setTagQuery(e.target.value)}
           placeholder={t('journal.searchTags')}
+          inputProps={{ 'aria-label': t('journal.searchTags') }}
+          InputProps={{
+            startAdornment: (
+              <InputAdornment position="start">
+                <SearchIcon fontSize="small" />
+              </InputAdornment>
+            ),
+          }}
         />
 
         <Box sx={{ mt: 1.5, display: 'flex', flexWrap: 'wrap', gap: 1 }}>
@@ -162,18 +158,19 @@ export default function JournalDrawer({
                 <Chip
                   key={tag}
                   label={tag}
-                  size="small"
                   clickable
+                  aria-pressed={isActive}
                   onClick={() => onToggleTag?.(tag)}
                   color={isActive ? 'secondary' : 'default'}
                   variant={isActive ? 'filled' : 'outlined'}
                   onDelete={onRenameTag ? () => onRenameTag(tag) : undefined}
-                  deleteIcon={onRenameTag ? <EditIcon fontSize="small" /> : undefined}
+                  deleteIcon={onRenameTag ? <EditIcon aria-label={t('journal.renameTagTitle')} /> : undefined}
+                  sx={{ '& .MuiChip-deleteIcon': { fontSize: 18 } }}
                 />
               );
             })
           ) : (
-            <Typography variant="body2" color="text.disabled">
+            <Typography variant="body2" color="text.secondary">
               {t('journal.noTags')}
             </Typography>
           )}

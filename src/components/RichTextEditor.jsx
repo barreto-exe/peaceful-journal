@@ -24,6 +24,7 @@ import { BubbleMenu } from '@tiptap/react/menus';
 import StarterKit from '@tiptap/starter-kit';
 import Underline from '@tiptap/extension-underline';
 import Link from '@tiptap/extension-link';
+import { useTranslation } from 'react-i18next';
 
 export default function RichTextEditor({
   value,
@@ -33,7 +34,9 @@ export default function RichTextEditor({
   readOnly = false,
   showToolbar = true,
   contentPadding,
+  autoFocus = false,
 }) {
+  const { t } = useTranslation();
   const extensions = useMemo(
     () => [
       StarterKit.configure({
@@ -44,6 +47,9 @@ export default function RichTextEditor({
         codeBlock: false,
         blockquote: false,
         horizontalRule: false,
+        // Configured separately below; StarterKit bundles its own copies.
+        link: false,
+        underline: false,
       }),
       Underline,
       Link.configure({
@@ -69,6 +75,7 @@ export default function RichTextEditor({
       },
     },
     editable: !readOnly,
+    autofocus: autoFocus ? 'end' : false,
     onUpdate: ({ editor: ed }) => {
       const html = ed.getHTML();
       onChange?.(html);
@@ -99,9 +106,10 @@ export default function RichTextEditor({
     if (!editor) return;
     const next = value || '';
     if (editor.getHTML() !== next) {
-      editor.commands.setContent(next, false);
+      editor.commands.setContent(next, { emitUpdate: false });
     }
   }, [editor, value]);
+
   const handleOpenLinkDialog = () => {
     if (!editor) return;
     const currentHref = editor.getAttributes('link')?.href || '';
@@ -143,7 +151,7 @@ export default function RichTextEditor({
       {editor && showToolbar && !readOnly ? (
         <BubbleMenu
           editor={editor}
-          tippyOptions={{ duration: 150, placement: 'top' }}
+          options={{ placement: 'top', offset: 8 }}
           shouldShow={({ editor: ed }) => {
             if (!ed.isFocused) return false;
             return !ed.state.selection.empty;
@@ -159,38 +167,49 @@ export default function RichTextEditor({
               py: 0.25,
               borderRadius: 999,
               bgcolor: 'background.paper',
+              border: 1,
+              borderColor: 'divider',
+              animation: 'pjPop 200ms cubic-bezier(0.2, 1.5, 0.4, 1) both',
+              '@keyframes pjPop': {
+                from: { opacity: 0, transform: 'translateY(6px) scale(0.94)' },
+                to: { opacity: 1, transform: 'none' },
+              },
             }}
           >
-            <Tooltip title="Bold">
+            <Tooltip title={t('editor.bold')}>
               <IconButton
                 size="small"
+                aria-pressed={editor.isActive('bold')}
                 onClick={() => editor.chain().focus().toggleBold().run()}
                 color={editor.isActive('bold') ? 'primary' : 'default'}
               >
                 <FormatBoldIcon fontSize="small" />
               </IconButton>
             </Tooltip>
-            <Tooltip title="Italic">
+            <Tooltip title={t('editor.italic')}>
               <IconButton
                 size="small"
+                aria-pressed={editor.isActive('italic')}
                 onClick={() => editor.chain().focus().toggleItalic().run()}
                 color={editor.isActive('italic') ? 'primary' : 'default'}
               >
                 <FormatItalicIcon fontSize="small" />
               </IconButton>
             </Tooltip>
-            <Tooltip title="Underline">
+            <Tooltip title={t('editor.underline')}>
               <IconButton
                 size="small"
+                aria-pressed={editor.isActive('underline')}
                 onClick={() => editor.chain().focus().toggleUnderline().run()}
                 color={editor.isActive('underline') ? 'primary' : 'default'}
               >
                 <FormatUnderlinedIcon fontSize="small" />
               </IconButton>
             </Tooltip>
-            <Tooltip title="Strike">
+            <Tooltip title={t('editor.strike')}>
               <IconButton
                 size="small"
+                aria-pressed={editor.isActive('strike')}
                 onClick={() => editor.chain().focus().toggleStrike().run()}
                 color={editor.isActive('strike') ? 'primary' : 'default'}
               >
@@ -200,9 +219,10 @@ export default function RichTextEditor({
 
             <Divider orientation="vertical" flexItem sx={{ mx: 0.5 }} />
 
-            <Tooltip title="Bullet list">
+            <Tooltip title={t('editor.bulletList')}>
               <IconButton
                 size="small"
+                aria-pressed={editor.isActive('bulletList')}
                 onClick={() => editor.chain().focus().toggleBulletList().run()}
                 color={editor.isActive('bulletList') ? 'primary' : 'default'}
               >
@@ -212,9 +232,10 @@ export default function RichTextEditor({
 
             <Divider orientation="vertical" flexItem sx={{ mx: 0.5 }} />
 
-            <Tooltip title="Link">
+            <Tooltip title={t('editor.link')}>
               <IconButton
                 size="small"
+                aria-pressed={editor.isActive('link')}
                 onClick={handleOpenLinkDialog}
                 color={editor.isActive('link') ? 'primary' : 'default'}
               >
@@ -266,7 +287,7 @@ export default function RichTextEditor({
       </Box>
 
       <Dialog open={linkOpen} onClose={() => setLinkOpen(false)} fullWidth maxWidth="xs">
-        <DialogTitle>Insertar enlace</DialogTitle>
+        <DialogTitle>{t('editor.linkTitle')}</DialogTitle>
         <DialogContent>
           <Stack spacing={1} sx={{ pt: 1 }}>
             <TextField
@@ -281,13 +302,13 @@ export default function RichTextEditor({
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setLinkOpen(false)} color="inherit">
-            Cancelar
+            {t('journal.cancel')}
           </Button>
           <Button onClick={handleRemoveLink} color="inherit">
-            Quitar
+            {t('editor.linkRemove')}
           </Button>
           <Button onClick={handleSaveLink} variant="contained">
-            Guardar
+            {t('journal.save')}
           </Button>
         </DialogActions>
       </Dialog>

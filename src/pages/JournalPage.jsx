@@ -4,6 +4,7 @@ import {
   Box,
   Drawer,
   IconButton,
+  Snackbar,
   Dialog,
   DialogActions,
   DialogContent,
@@ -18,13 +19,13 @@ import LogoutIcon from '@mui/icons-material/Logout';
 import PersonIcon from '@mui/icons-material/Person';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import { useTheme } from '@mui/material/styles';
+import { flushSync } from 'react-dom';
 import dayjs from 'dayjs';
 import 'dayjs/locale/es';
 import 'dayjs/locale/en';
 import { useTranslation } from 'react-i18next';
-import TwoStepConfirmDialog from '../components/TwoStepConfirmDialog.jsx';
+import HoldConfirmDialog from '../components/HoldConfirmDialog.jsx';
 import TopNavBar from '../components/TopNavBar.jsx';
-import { useTwoStepDialog } from '../hooks/useTwoStepDialog.js';
 import EntryEditorView from './journal/EntryEditorView.jsx';
 import EntryListView from './journal/EntryListView.jsx';
 import JournalDrawer from './journal/JournalDrawer.jsx';
@@ -43,9 +44,14 @@ import {
 import { getUserInitials } from '../utils/user.js';
 import { htmlToPreviewHtml, stripHtmlToText } from '../utils/text.js';
 import { formatTime, mergeDayAndTime } from '../utils/datetime.js';
+import { withViewTransition } from '../utils/viewTransition.js';
+import { getMood } from './journal/moods.js';
 
 // Slightly wider to fit the calendar without causing horizontal overflow
 const drawerWidth = 360;
+
+const SAVED_NOTICE_MS = 4000;
+const REMOVE_ANIMATION_MS = 240;
 
 export default function JournalPage({
   user,
@@ -60,14 +66,23 @@ export default function JournalPage({
   const isDesktop = useMediaQuery(theme.breakpoints.up('md'));
 
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [selectedDay, setSelectedDay] = useState(() => dayjs());
+  const [selectedDate, setSelectedDay] = useState(() => dayjs());
+  // A dayjs value keeps the locale it was created with, so follow the UI language explicitly.
+  const selectedDay = useMemo(() => selectedDate.locale(i18n.language), [selectedDate, i18n.language]);
   const dateKey = useMemo(() => formatDateKey(selectedDay.toDate()), [selectedDay]);
 
   const [entries, setEntries] = useState([]);
+  const [loadedDateKey, setLoadedDateKey] = useState('');
   const [selectedEntryId, setSelectedEntryId] = useState(null);
   const [editingDateKey, setEditingDateKey] = useState('');
 
   const editBaselineRef = useRef(null);
+  const listScrollRef = useRef(0);
+
+  // Card that opens into (and closes from) the entry page.
+  const [morphEntryId, setMorphEntryId] = useState(null);
+  const [removingEntryId, setRemovingEntryId] = useState(null);
+  const [notice, setNotice] = useState('');
 
   const sessionId = useMemo(() => {
     const key = 'pj.sessionId';
@@ -209,23 +224,12 @@ export default function JournalPage({
     setDraftBody(text ? String(html) : '');
   }, []);
 
-  const {
-    open: discardOpen,
-    step: discardStep,
-    openDialog: openDiscardDialog,
-    closeDialog: closeDiscardDialog,
-    continueToStep2: continueDiscardToStep2,
-  } = useTwoStepDialog();
-
-  const {
-    open: deleteOpen,
-    step: deleteStep,
-    openDialog: openDeleteDialog,
-    closeDialog: closeDeleteDialog,
-    continueToStep2: continueDeleteToStep2,
-  } = useTwoStepDialog();
+  const [discardOpen, setDiscardOpen] = useState(false);
+  const [deleteTargetId, setDeleteTargetId] = useState(null);
 
   const [isEditing, setIsEditing] = useState(false);
+  /** Autosave and save feedback; see SaveProgress. */
+  const [saveStatus, setSaveStatus] = useState('clean');
 
   useEffect(() => {
     try {
@@ -240,6 +244,7 @@ export default function JournalPage({
 
     const unsub = subscribeEntriesForDate(user.uid, dateKey, (next) => {
       setEntries(next);
+      setLoadedDateKey(dateKey);
     });
     return () => unsub();
   }, [user?.uid, dateKey]);
@@ -346,109 +351,175 @@ export default function JournalPage({
     });
   }, [user?.uid, selectedEntryId, editingDateKey, isEditing, isDirty, selectedDay, entryTime, draftTitle, draftBody, draftTags, draftMood, normalizeTags, sessionId]);
 
-  const promoteDraftAndClose = useCallback(async () => {
-    if (!user?.uid || !selectedEntryId || !editingDateKey) {
-      setSelectedEntryId(null);
-      setEditingDateKey('');
-      setIsEditing(false);
+  const selectedEntryBodyText = useMemo(
+    () => stripHtmlToText(selectedEntry?.body || '').trim(),
+    [selectedEntry?.body],
+  );
+
+  const isUnsavedNewEntry = Boolean(
+    selectedEntry &&
+      (selectedEntry.title || '') === '' &&
+      !selectedEntryBodyText &&
+      selectedEntry.createdAt &&
+      selectedEntry.updatedAt &&
+      selectedEntry.createdAt === selectedEntry.updatedAt,
+  );
+
+  const isBlank = !String(draftTitle || '').trim() && !stripHtmlToText(String(draftBody || '')).trim();
+
+  /**
+   * Back to the day's list; the entry shrinks into its card.
+   * `alsoChange` runs in the same transition (e.g. moving to another day).
+   */
+  const closeEntry = useCallback(async (alsoChange) => {
+    await withViewTransition(
+      () => {
+        setSelectedEntryId(null);
+        setEditingDateKey('');
+        setIsEditing(false);
+        setSaveStatus('clean');
+        alsoChange?.();
+      },
+      () => window.scrollTo(0, alsoChange ? 0 : listScrollRef.current),
+    );
+    editBaselineRef.current = null;
+  }, []);
+
+  /** From editing to reading the same entry. */
+  const showReadMode = useCallback(async (nextStatus = 'clean') => {
+    await withViewTransition(
+      () => {
+        setIsEditing(false);
+        setSaveStatus(nextStatus);
+      },
+      () => window.scrollTo(0, 0),
+    );
+    editBaselineRef.current = null;
+  }, []);
+
+  const promoteDraftAndClose = useCallback(async (alsoChange) => {
+    if (!selectedEntryId) {
+      alsoChange?.();
       return;
     }
 
-    if (isEditing && (isDirty || Boolean(sessionAutosave))) {
-      if (isDirty) {
-        await flushAutosaveNow();
+    if (user?.uid && editingDateKey && isEditing) {
+      if (isUnsavedNewEntry && isBlank) {
+        // Nothing was written: do not leave an empty entry behind.
+        await deleteEntry(user.uid, editingDateKey, selectedEntryId);
+      } else {
+        if (isDirty || sessionAutosave) {
+          if (isDirty) {
+            await flushAutosaveNow();
+          }
+          const mergedTime = mergeDayAndTime(selectedDay, entryTime);
+          await promoteToDraft(user.uid, editingDateKey, selectedEntryId, sessionId, {
+            title: draftTitle,
+            body: draftBody,
+            tags: normalizeTags(draftTags),
+            mood: draftMood ? String(draftMood) : '',
+            createdAt: mergedTime,
+          });
+          setNotice(t('journal.keptAsDraft'));
+        }
+        // Leaving editor ends this session's autosave.
+        await deleteEntryAutosave(user.uid, editingDateKey, selectedEntryId, sessionId);
       }
-      const mergedTime = mergeDayAndTime(selectedDay, entryTime);
-      await promoteToDraft(user.uid, editingDateKey, selectedEntryId, sessionId, {
-        title: draftTitle,
-        body: draftBody,
-        tags: normalizeTags(draftTags),
-        mood: draftMood ? String(draftMood) : '',
-        createdAt: mergedTime,
-      });
     }
 
-    // Leaving editor ends this session's autosave.
-    if (isEditing) {
-      await deleteEntryAutosave(user.uid, editingDateKey, selectedEntryId, sessionId);
-    }
-
-    setSelectedEntryId(null);
-    setEditingDateKey('');
-    setIsEditing(false);
-    editBaselineRef.current = null;
-  }, [user?.uid, selectedEntryId, editingDateKey, isEditing, isDirty, sessionAutosave, selectedDay, entryTime, draftTitle, draftBody, draftTags, draftMood, normalizeTags, flushAutosaveNow, sessionId]);
+    await closeEntry(alsoChange);
+  }, [user?.uid, selectedEntryId, editingDateKey, isEditing, isUnsavedNewEntry, isBlank, isDirty, sessionAutosave, selectedDay, entryTime, draftTitle, draftBody, draftTags, draftMood, normalizeTags, flushAutosaveNow, sessionId, closeEntry, t]);
 
   useEffect(() => {
     if (!user?.uid || !selectedEntryId || !editingDateKey || !isEditing) return undefined;
     if (!isDirty) return undefined;
 
+    setSaveStatus('writing');
+    let isCurrent = true;
     const mergedTime = mergeDayAndTime(selectedDay, entryTime);
     const handle = globalThis.setTimeout(() => {
-      void saveEntryAutosave(user.uid, editingDateKey, selectedEntryId, sessionId, {
+      saveEntryAutosave(user.uid, editingDateKey, selectedEntryId, sessionId, {
         title: draftTitle,
         body: draftBody,
         tags: normalizeTags(draftTags),
         mood: draftMood ? String(draftMood) : '',
         createdAt: mergedTime,
-      });
+      }).then(
+        () => isCurrent && setSaveStatus('copied'),
+        () => isCurrent && setSaveStatus('error'),
+      );
     }, 450);
 
-    return () => globalThis.clearTimeout(handle);
+    return () => {
+      isCurrent = false;
+      globalThis.clearTimeout(handle);
+    };
   }, [user?.uid, selectedEntryId, editingDateKey, isEditing, isDirty, selectedDay, entryTime, draftTitle, draftBody, draftTags, draftMood, normalizeTags, sessionId]);
 
-  const handleStartEditing = useCallback(() => {
-    if (!selectedEntry || isEditing) return;
-
-    const source = sessionAutosave || selectedEntry.draft || selectedEntry;
+  const beginEditing = useCallback((entry) => {
+    const source = entry.autosaves?.[sessionId] || entry.draft || entry;
+    const createdAt = source.createdAt || Date.now();
     setDraftTitle(source.title || '');
     setDraftBody(source.body || '');
     setDraftTags(normalizeTags(source.tags));
     setDraftMood(String(source.mood || ''));
-    setEntryTime(dayjs((source.createdAt || Date.now())));
+    setEntryTime(dayjs(createdAt));
 
     editBaselineRef.current = {
       title: source.title || '',
       body: source.body || '',
       tags: normalizeTags(source.tags),
       mood: String(source.mood || ''),
-      createdAt: (source.createdAt || Date.now()),
+      createdAt,
     };
 
+    setSaveStatus('clean');
     setIsEditing(true);
-  }, [selectedEntry, isEditing, sessionAutosave, normalizeTags]);
+  }, [sessionId, normalizeTags]);
 
-  const selectedEntryBodyText = useMemo(
-    () => stripHtmlToText(selectedEntry?.body || '').trim(),
-    [selectedEntry?.body],
-  );
+  const handleStartEditing = useCallback(() => {
+    if (!selectedEntry || isEditing) return;
+    void withViewTransition(() => beginEditing(selectedEntry));
+  }, [selectedEntry, isEditing, beginEditing]);
+
+  const openEntry = useCallback((id, { edit = false } = {}) => {
+    const entry = entriesById[id];
+    if (!entry) return;
+    listScrollRef.current = window.scrollY;
+    // The card has to carry the shared name before the transition takes its snapshot.
+    flushSync(() => setMorphEntryId(id));
+    void withViewTransition(
+      () => {
+        setEditingDateKey(dateKey);
+        setSelectedEntryId(id);
+        setSaveStatus('clean');
+        if (edit) beginEditing(entry);
+        else setIsEditing(false);
+      },
+      () => window.scrollTo(0, 0),
+    );
+  }, [entriesById, dateKey, beginEditing]);
 
   const handleCreateEntry = useCallback(async () => {
     if (!user?.uid) return;
     const created = await createEntry(user.uid, dateKey);
-    setEditingDateKey(dateKey);
-    setSelectedEntryId(created.id);
-    setDraftTitle('');
-    setDraftBody('');
-    setDraftTags([]);
-    setDraftMood('');
-    const createdAt = created.createdAt || Date.now();
-    setEntryTime(dayjs(createdAt));
-    editBaselineRef.current = {
-      title: '',
-      body: '',
-      tags: [],
-      mood: '',
-      createdAt,
-    };
-    setIsEditing(true);
-    if (!isDesktop) {
-      setMobileOpen(false);
-    }
-  }, [user?.uid, dateKey, isDesktop]);
+    listScrollRef.current = 0;
+    await withViewTransition(
+      () => {
+        setMorphEntryId(created.id);
+        setEditingDateKey(dateKey);
+        setSelectedEntryId(created.id);
+        beginEditing(created);
+        setMobileOpen(false);
+      },
+      () => window.scrollTo(0, 0),
+    );
+  }, [user?.uid, dateKey, beginEditing]);
+
+  const canSave = isDirty || isDraft || Boolean(sessionAutosave);
 
   const handleSave = useCallback(async () => {
-    if (!user?.uid || !selectedEntryId) return;
+    if (!user?.uid || !selectedEntryId || saving) return;
     setSaving(true);
     try {
       const mergedTime = mergeDayAndTime(selectedDay, entryTime);
@@ -462,108 +533,97 @@ export default function JournalPage({
       });
 
       await deleteEntryAutosave(user.uid, editingDateKey || dateKey, selectedEntryId, sessionId);
-      // Return to "home" (entries list) after finishing
-      setSelectedEntryId(null);
-      setEditingDateKey('');
-      setIsEditing(false);
+      // Stay on the entry, now in read mode, so the result can be read right away.
+      await showReadMode('saved');
+    } catch {
+      setNotice(t('journal.saveFailed'));
     } finally {
       setSaving(false);
     }
-  }, [user?.uid, selectedEntryId, selectedDay, entryTime, draftTitle, draftBody, draftTags, draftMood, dateKey, editingDateKey, normalizeTags, sessionId]);
+  }, [user?.uid, selectedEntryId, saving, selectedDay, entryTime, draftTitle, draftBody, draftTags, draftMood, dateKey, editingDateKey, normalizeTags, sessionId, showReadMode, t]);
 
-  const handleOpenDiscard = useCallback(() => {
-    if (!selectedEntryId) return;
-    // Only the explicit Back button should prompt.
-    if (isEditing && (isDirty || Boolean(sessionAutosave))) {
-      openDiscardDialog();
-      return;
-    }
-    setSelectedEntryId(null);
-    setEditingDateKey('');
-    setIsEditing(false);
-  }, [selectedEntryId, isEditing, isDirty, sessionAutosave, openDiscardDialog]);
+  useEffect(() => {
+    if (saveStatus !== 'saved') return undefined;
+    const handle = globalThis.setTimeout(() => setSaveStatus('clean'), SAVED_NOTICE_MS);
+    return () => globalThis.clearTimeout(handle);
+  }, [saveStatus]);
 
-  const isUnsavedNewEntry = Boolean(
-    selectedEntry &&
-      (selectedEntry.title || '') === '' &&
-      !selectedEntryBodyText &&
-      selectedEntry.createdAt &&
-      selectedEntry.updatedAt &&
-      selectedEntry.createdAt === selectedEntry.updatedAt,
-  );
+  useEffect(() => {
+    if (!isEditing) return undefined;
+    const onKeyDown = (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 's') return;
+      e.preventDefault();
+      if (canSave && !isBlank) void handleSave();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isEditing, canSave, isBlank, handleSave]);
 
+  /** One level up: editing -> reading -> list. */
   const handleBack = useCallback(async () => {
-    if (!selectedEntryId) {
-      setSelectedEntryId(null);
-      setEditingDateKey('');
-      setIsEditing(false);
+    if (!isEditing) {
+      await closeEntry();
       return;
     }
 
     // If user leaves while editing an empty entry, delete it automatically.
     // Condition requested: no title AND no body.
-    if (isEditing) {
-      const titleEmpty = !String(draftTitle || '').trim();
-      const bodyEmpty = !stripHtmlToText(String(draftBody || '')).trim();
-      if (titleEmpty && bodyEmpty) {
-        if (user?.uid) {
-          await deleteEntry(user.uid, editingDateKey || dateKey, selectedEntryId);
-        }
-        setSelectedEntryId(null);
-        setEditingDateKey('');
-        setIsEditing(false);
-        return;
+    if (isBlank) {
+      if (user?.uid && selectedEntryId) {
+        await deleteEntry(user.uid, editingDateKey || dateKey, selectedEntryId);
       }
-    }
-
-    // Only "Volver" can prompt discard.
-    if (isEditing && (isDirty || Boolean(sessionAutosave))) {
-      handleOpenDiscard();
+      await closeEntry();
       return;
     }
 
-    setSelectedEntryId(null);
-    setEditingDateKey('');
-    setIsEditing(false);
-  }, [selectedEntryId, isEditing, draftTitle, draftBody, user?.uid, editingDateKey, dateKey, isDirty, sessionAutosave, handleOpenDiscard]);
+    // Only "Volver" can prompt discard.
+    if (isDirty || sessionAutosave) {
+      setDiscardOpen(true);
+      return;
+    }
+
+    await showReadMode();
+  }, [isEditing, isBlank, user?.uid, selectedEntryId, editingDateKey, dateKey, isDirty, sessionAutosave, closeEntry, showReadMode]);
 
   const handleConfirmDiscard = useCallback(async () => {
     if (!user?.uid || !selectedEntryId) return;
+    setDiscardOpen(false);
 
-    try {
-      // If this is a newly created (unsaved) entry, discarding should cancel creation.
-      // Otherwise we'd end up with an empty entry on the main list after deleting autosave.
-      if (isUnsavedNewEntry) {
-        await deleteEntry(user.uid, editingDateKey || dateKey, selectedEntryId);
-      } else {
-        // Discard only this tab's autosave; do not touch shared draft.
-        await deleteEntryAutosave(user.uid, editingDateKey || dateKey, selectedEntryId, sessionId);
-      }
-
-      setSelectedEntryId(null);
-      setEditingDateKey('');
-      setIsEditing(false);
-    } finally {
-      closeDiscardDialog();
+    // If this is a newly created (unsaved) entry, discarding should cancel creation.
+    // Otherwise we'd end up with an empty entry on the main list after deleting autosave.
+    if (isUnsavedNewEntry && !isDraft) {
+      await deleteEntry(user.uid, editingDateKey || dateKey, selectedEntryId);
+      await closeEntry();
+      return;
     }
-  }, [user?.uid, selectedEntryId, isUnsavedNewEntry, dateKey, editingDateKey, closeDiscardDialog, sessionId]);
 
-  const handleOpenDelete = useCallback(() => {
-    if (!selectedEntryId) return;
-    openDeleteDialog();
-  }, [selectedEntryId, openDeleteDialog]);
+    // Discard only this tab's autosave; do not touch shared draft.
+    await deleteEntryAutosave(user.uid, editingDateKey || dateKey, selectedEntryId, sessionId);
+    await showReadMode();
+  }, [user?.uid, selectedEntryId, isUnsavedNewEntry, isDraft, dateKey, editingDateKey, sessionId, closeEntry, showReadMode]);
 
   const handleConfirmDelete = useCallback(async () => {
-    if (!user?.uid || !selectedEntryId) return;
-    try {
-      await deleteEntry(user.uid, editingDateKey || dateKey, selectedEntryId);
-      setSelectedEntryId(null);
-      setEditingDateKey('');
-      setIsEditing(false);
-    } finally {
-      closeDeleteDialog();
+    const id = deleteTargetId;
+    if (!user?.uid || !id) return;
+    setDeleteTargetId(null);
+
+    if (selectedEntryId) {
+      await deleteEntry(user.uid, editingDateKey || dateKey, id);
+      await closeEntry();
+      return;
     }
-  }, [user?.uid, selectedEntryId, dateKey, editingDateKey, closeDeleteDialog]);
+
+    // From the list: let the card fold away before it disappears.
+    setRemovingEntryId(id);
+    await new Promise((resolve) => {
+      globalThis.setTimeout(resolve, REMOVE_ANIMATION_MS);
+    });
+    try {
+      await deleteEntry(user.uid, dateKey, id);
+    } finally {
+      setRemovingEntryId(null);
+    }
+  }, [user?.uid, deleteTargetId, selectedEntryId, dateKey, editingDateKey, closeEntry]);
 
   const handleHardwareBack = useCallback(async () => {
     if (mobileOpen) {
@@ -572,12 +632,12 @@ export default function JournalPage({
     }
 
     if (discardOpen) {
-      closeDiscardDialog();
+      setDiscardOpen(false);
       return true;
     }
 
-    if (deleteOpen) {
-      closeDeleteDialog();
+    if (deleteTargetId) {
+      setDeleteTargetId(null);
       return true;
     }
 
@@ -588,19 +648,7 @@ export default function JournalPage({
     }
 
     return false;
-  }, [mobileOpen, discardOpen, closeDiscardDialog, deleteOpen, closeDeleteDialog, selectedEntryId, promoteDraftAndClose]);
-
-  // If the user navigates to a different entry, start in read mode.
-  // IMPORTANT: do not reset `isEditing` on every Firebase update of the selected entry,
-  // otherwise autosaves/draft updates can kick the user out of edit mode.
-  const lastSelectedEntryIdRef = useRef(null);
-  useEffect(() => {
-    if (lastSelectedEntryIdRef.current === selectedEntryId) return;
-    lastSelectedEntryIdRef.current = selectedEntryId;
-    if (selectedEntryId && !isUnsavedNewEntry) {
-      setIsEditing(false);
-    }
-  }, [selectedEntryId, isUnsavedNewEntry]);
+  }, [mobileOpen, discardOpen, deleteTargetId, selectedEntryId, promoteDraftAndClose]);
 
   useEffect(() => {
     if (!registerBackHandler) return undefined;
@@ -609,38 +657,41 @@ export default function JournalPage({
     return () => unregister?.();
   }, [registerBackHandler, handleHardwareBack]);
 
+  const handleSelectDay = (day) => {
+    setMobileOpen(false);
+    void promoteDraftAndClose(() => setSelectedDay(day));
+  };
+
+  const toggleTag = (tag) => {
+    const cleaned = normalizeTag(tag);
+    if (!cleaned) return;
+    setActiveTags((prev) => {
+      const next = new Set(prev);
+      const key = cleaned.toLowerCase();
+      const prevKeys = new Set(Array.from(next).map((t) => normalizeTag(t).toLowerCase()));
+      if (prevKeys.has(key)) {
+        for (const t0 of Array.from(next)) {
+          if (normalizeTag(t0).toLowerCase() === key) next.delete(t0);
+        }
+      } else {
+        next.add(cleaned);
+      }
+      return next;
+    });
+  };
+
   const drawer = (
     <JournalDrawer
       t={t}
       selectedDay={selectedDay}
-      onSelectDay={(day) => {
-        void promoteDraftAndClose().finally(() => setSelectedDay(day));
-      }}
-      onToday={() => {
-        void promoteDraftAndClose().finally(() => setSelectedDay(dayjs()));
-      }}
+      onSelectDay={handleSelectDay}
+      onToday={() => handleSelectDay(dayjs())}
       onCreateEntry={handleCreateEntry}
       locale={i18n.language}
       daysWithEntries={daysWithEntries}
       availableTags={availableTags}
       activeTags={activeTags}
-      onToggleTag={(tag) => {
-        const cleaned = normalizeTag(tag);
-        if (!cleaned) return;
-        setActiveTags((prev) => {
-          const next = new Set(prev);
-          const key = cleaned.toLowerCase();
-          const prevKeys = new Set(Array.from(next).map((t) => normalizeTag(t).toLowerCase()));
-          if (prevKeys.has(key)) {
-            for (const t0 of Array.from(next)) {
-              if (normalizeTag(t0).toLowerCase() === key) next.delete(t0);
-            }
-          } else {
-            next.add(cleaned);
-          }
-          return next;
-        });
-      }}
+      onToggleTag={toggleTag}
       onRenameTag={(tag) => {
         const cleaned = normalizeTag(tag);
         if (!cleaned) return;
@@ -651,11 +702,14 @@ export default function JournalPage({
     />
   );
 
-  const avatarText = getUserInitials(user, profile?.displayName);
-  const dayNumber = selectedDay.format('DD');
-  const monthYear = selectedDay.format('MMMM YYYY');
-  const weekday = selectedDay.format('dddd');
+  const renameHint = (() => {
+    const to = normalizeTag(renameToTag).toLowerCase();
+    if (!to || to === normalizeTag(renameFromTag).toLowerCase()) return '';
+    const existing = availableTags.find((tag) => tag.toLowerCase() === to);
+    return existing ? t('journal.renameTagMerge', { tag: existing }) : t('journal.renameTagOk');
+  })();
 
+  const avatarText = getUserInitials(user, profile?.displayName);
   const filteredEntries = useMemo(() => {
     const active = Array.from(activeTags).map((t) => normalizeTag(t)).filter(Boolean);
     if (active.length === 0) return entries;
@@ -670,25 +724,6 @@ export default function JournalPage({
   const entriesForList = useMemo(() => {
     const lang = i18n.language;
 
-    const moodMeta = (moodKey) => {
-      const key = String(moodKey || '');
-      if (!key) return null;
-      switch (key) {
-        case 'terrible':
-          return { emoji: '😢', label: t('journal.moodTerrible') };
-        case 'gloomy':
-          return { emoji: '🙁', label: t('journal.moodGloomy') };
-        case 'fine':
-          return { emoji: '😐', label: t('journal.moodFine') };
-        case 'good':
-          return { emoji: '🙂', label: t('journal.moodGood') };
-        case 'great':
-          return { emoji: '😄', label: t('journal.moodGreat') };
-        default:
-          return null;
-      }
-    };
-
     return filteredEntries.map((entry) => {
       const effective = entry.draft || entry;
       const title = effective.title?.trim() ? effective.title : t('journal.untitled');
@@ -696,7 +731,7 @@ export default function JournalPage({
       const timeLabel = formatTime(effective.createdAt, lang);
 
       const tags = normalizeTags(effective.tags);
-      const mood = moodMeta(effective.mood);
+      const mood = getMood(effective.mood, t);
 
       return {
         id: entry.id,
@@ -719,25 +754,31 @@ export default function JournalPage({
           void promoteDraftAndClose();
         }}
         left={!isDesktop ? (
-          <IconButton color="inherit" edge="start" onClick={() => setMobileOpen((open) => !open)}>
+          <IconButton
+            color="inherit"
+            edge="start"
+            onClick={() => setMobileOpen((open) => !open)}
+            aria-label={t('nav.calendarAndTags')}
+          >
             <MenuIcon />
           </IconButton>
         ) : null}
         avatarText={avatarText}
-        avatarAriaLabel="open profile menu"
+        avatarAriaLabel={t('nav.openMenu')}
         menuItems={[
           {
             key: 'profile',
             label: t('nav.profile'),
-            icon: <PersonIcon fontSize="small" style={{ marginRight: 8 }} />,
+            icon: <PersonIcon fontSize="small" />,
             onClick: () => {
               void promoteDraftAndClose().finally(() => onOpenProfile?.());
             },
           },
+          { key: 'appearance' },
           {
             key: 'about',
             label: t('nav.about'),
-            icon: <InfoOutlinedIcon fontSize="small" style={{ marginRight: 8 }} />,
+            icon: <InfoOutlinedIcon fontSize="small" />,
             onClick: () => {
               void promoteDraftAndClose().finally(() => onOpenAbout?.());
             },
@@ -745,7 +786,7 @@ export default function JournalPage({
           {
             key: 'logout',
             label: t('nav.logout'),
-            icon: <LogoutIcon fontSize="small" style={{ marginRight: 8 }} />,
+            icon: <LogoutIcon fontSize="small" />,
             onClick: () => {
               void promoteDraftAndClose().finally(() => onLogout?.());
             },
@@ -763,6 +804,7 @@ export default function JournalPage({
               width: drawerWidth,
               boxSizing: 'border-box',
               overflowX: 'hidden',
+              bgcolor: 'background.default',
             },
           }}
         >
@@ -778,8 +820,10 @@ export default function JournalPage({
           sx={{
             [`& .MuiDrawer-paper`]: {
               width: drawerWidth,
+              maxWidth: '92vw',
               boxSizing: 'border-box',
               overflowX: 'hidden',
+              bgcolor: 'background.default',
             },
           }}
         >
@@ -790,28 +834,34 @@ export default function JournalPage({
 
       <Box
         component="main"
-        sx={{ flex: 1, p: { xs: 0, sm: 2 }, display: 'flex', flexDirection: 'column' }}
+        sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}
       >
         <Toolbar />
 
         {!selectedEntry ? (
           <EntryListView
             t={t}
-            dayNumber={dayNumber}
-            monthYear={monthYear}
-            weekday={weekday}
+            selectedDay={selectedDay}
+            onSelectDay={handleSelectDay}
+            daysWithEntries={daysWithEntries}
+            isCompact={!isDesktop}
+            loading={loadedDateKey !== dateKey}
             entries={entriesForList}
+            morphEntryId={morphEntryId}
+            removingEntryId={removingEntryId}
+            activeTags={Array.from(activeTags)}
+            onRemoveTag={toggleTag}
+            onClearTags={() => setActiveTags(new Set())}
             onCreateEntry={handleCreateEntry}
-            onSelectEntry={(id) => {
-              setEditingDateKey(dateKey);
-              setSelectedEntryId(id);
-              setIsEditing(false);
-            }}
+            onOpenEntry={(id) => openEntry(id)}
+            onEditEntry={(id) => openEntry(id, { edit: true })}
+            onDeleteEntry={setDeleteTargetId}
           />
         ) : (
           <EntryEditorView
             t={t}
             locale={i18n.language}
+            selectedDay={selectedDay}
             draftTitle={draftTitle}
             onChangeTitle={setDraftTitle}
             draftBody={draftBody}
@@ -826,43 +876,45 @@ export default function JournalPage({
             onChangeTime={setEntryTime}
             isEditing={isEditing}
             onStartEditing={handleStartEditing}
-            isDirty={isDirty}
+            canSave={canSave}
+            isBlank={isBlank}
             saving={saving}
+            saveStatus={saveStatus}
             onBack={handleBack}
             onSave={handleSave}
-            onDelete={handleOpenDelete}
+            onFinishEditing={() => void showReadMode()}
+            onDelete={() => setDeleteTargetId(selectedEntryId)}
           />
         )}
       </Box>
 
-      <TwoStepConfirmDialog
+      <HoldConfirmDialog
         open={discardOpen}
-        step={discardStep}
-        titleStep1={t('journal.discardStep1Title')}
-        bodyStep1={t('journal.discardStep1Body')}
-        titleStep2={t('journal.discardStep2Title')}
-        bodyStep2={t('journal.discardStep2Body')}
-        cancelLabel={t('journal.cancel')}
-        continueLabel={t('journal.continue')}
-        confirmLabel={t('journal.confirm')}
-        onCancel={closeDiscardDialog}
-        onContinue={continueDiscardToStep2}
+        title={t('journal.discardTitle')}
+        body={t('journal.discardBody')}
+        cancelLabel={t('journal.keepWriting')}
+        confirmLabel={t('journal.holdToDiscard')}
+        onCancel={() => setDiscardOpen(false)}
         onConfirm={handleConfirmDiscard}
       />
 
-      <TwoStepConfirmDialog
-        open={deleteOpen}
-        step={deleteStep}
-        titleStep1={t('journal.deleteStep1Title')}
-        bodyStep1={t('journal.deleteStep1Body')}
-        titleStep2={t('journal.deleteStep2Title')}
-        bodyStep2={t('journal.deleteStep2Body')}
+      <HoldConfirmDialog
+        open={Boolean(deleteTargetId)}
+        title={t('journal.deleteTitle')}
+        body={t('journal.deleteBody')}
         cancelLabel={t('journal.cancel')}
-        continueLabel={t('journal.continue')}
-        confirmLabel={t('journal.confirm')}
-        onCancel={closeDeleteDialog}
-        onContinue={continueDeleteToStep2}
+        confirmLabel={t('journal.holdToDelete')}
+        onCancel={() => setDeleteTargetId(null)}
         onConfirm={handleConfirmDelete}
+      />
+
+      <Snackbar
+        open={Boolean(notice)}
+        message={notice}
+        autoHideDuration={4000}
+        onClose={(_, reason) => {
+          if (reason !== 'clickaway') setNotice('');
+        }}
       />
 
       <Dialog
@@ -886,6 +938,7 @@ export default function JournalPage({
             fullWidth
             autoFocus
             disabled={renaming}
+            helperText={renameHint || ' '}
           />
         </DialogContent>
         <DialogActions>

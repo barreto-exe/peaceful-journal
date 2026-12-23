@@ -26,6 +26,8 @@ import Papa from 'papaparse';
 import { importEntries, upsertProfile } from '../data/journalDb.js';
 import TopNavBar from '../components/TopNavBar.jsx';
 import { getUserInitials } from '../utils/user.js';
+import FieldHint from '../components/FieldHint.jsx';
+import { MIN_PASSWORD_LENGTH, getAuthErrorMessage } from '../utils/auth.js';
 
 function escapeHtml(text) {
   return String(text)
@@ -126,6 +128,10 @@ export default function ProfilePage({ user, profile, onBack }) {
     setLocale(profile?.locale || i18n.language || 'es');
   }, [profile?.displayName, profile?.locale, i18n.language]);
 
+  const hasProfileChanges =
+    displayName.trim() !== (profile?.displayName || '') || locale !== (profile?.locale || i18n.language);
+  const newPasswordOk = newPassword.length >= MIN_PASSWORD_LENGTH;
+
   const avatarText = useMemo(
     () => getUserInitials(user, profile?.displayName || displayName),
     [user, profile?.displayName, displayName],
@@ -208,7 +214,7 @@ export default function ProfilePage({ user, profile, onBack }) {
       setNewPassword('');
       setCurrentPasswordForPassword('');
     } catch (e) {
-      setPwdError(e?.message || String(e));
+      setPwdError(getAuthErrorMessage(e, t));
     } finally {
       setPwdLoading(false);
     }
@@ -309,19 +315,25 @@ export default function ProfilePage({ user, profile, onBack }) {
         <Stack spacing={2}>
           <Card>
             <CardHeader title={t('profile.title')} />
-            <CardContent sx={{ py: 0 }}>
+            <CardContent sx={{ pt: 0 }}>
               <Stack spacing={2}>
                 <TextField
                   label={t('profile.displayName')}
                   value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
+                  onChange={(e) => {
+                    setProfileSaved(false);
+                    setDisplayName(e.target.value);
+                  }}
                   fullWidth
                 />
                 <TextField
                   select
                   label={t('profile.language')}
                   value={locale}
-                  onChange={(e) => setLocale(e.target.value)}
+                  onChange={(e) => {
+                    setProfileSaved(false);
+                    setLocale(e.target.value);
+                  }}
                   fullWidth
                 >
                   <MenuItem value="es">Español</MenuItem>
@@ -329,20 +341,18 @@ export default function ProfilePage({ user, profile, onBack }) {
                 </TextField>
 
                 {profileError && <Alert severity="error">{profileError}</Alert>}
-                {profileSaved && <Alert severity="success">OK</Alert>}
+                {profileSaved && <Alert severity="success">{t('profile.saved')}</Alert>}
 
-                <Button variant="contained" onClick={handleSaveProfile} disabled={savingProfile}>
+                <Button variant="contained" onClick={handleSaveProfile} disabled={savingProfile || !hasProfileChanges}>
                   {t('profile.save')}
                 </Button>
               </Stack>
             </CardContent>
           </Card>
 
-          <Divider />
-
           <Card>
             <CardHeader title={t('profile.import.title')} />
-            <CardContent sx={{ py: 0 }} >
+            <CardContent sx={{ pt: 0 }}>
               <Stack spacing={2}>
                 <Typography variant="body2" color="text.secondary">
                   {t('profile.import.hint')}
@@ -387,7 +397,7 @@ export default function ProfilePage({ user, profile, onBack }) {
 
           <Card>
             <CardHeader title={t('profile.account')} />
-            <CardContent sx={{ py: 0 }}>
+            <CardContent sx={{ pt: 0 }}>
               <Stack spacing={2}>
                 <Typography variant="body2" color="text.secondary">
                   {user?.email}
@@ -420,6 +430,12 @@ export default function ProfilePage({ user, profile, onBack }) {
                   type="password"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
+                  autoComplete="new-password"
+                  helperText={(
+                    <FieldHint ok={newPasswordOk}>
+                      {t('auth.passwordRule', { count: MIN_PASSWORD_LENGTH })}
+                    </FieldHint>
+                  )}
                   disabled={!isEmailVerified}
                   fullWidth
                 />
@@ -428,18 +444,19 @@ export default function ProfilePage({ user, profile, onBack }) {
                   type="password"
                   value={currentPasswordForPassword}
                   onChange={(e) => setCurrentPasswordForPassword(e.target.value)}
+                  autoComplete="current-password"
                   disabled={!isEmailVerified}
                   fullWidth
                 />
                 {pwdError && <Alert severity="error">{pwdError}</Alert>}
-                {pwdSaved && <Alert severity="success">OK</Alert>}
+                {pwdSaved && <Alert severity="success">{t('profile.saved')}</Alert>}
                 <Button
                   variant="contained"
                   onClick={handleUpdatePassword}
                   disabled={
                     !isEmailVerified
                     || pwdLoading
-                    || !newPassword
+                    || !newPasswordOk
                     || !currentPasswordForPassword
                   }
                 >

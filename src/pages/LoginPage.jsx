@@ -17,6 +17,10 @@ import VisibilityOff from '@mui/icons-material/VisibilityOff';
 import { createUserWithEmailAndPassword, signInWithEmailAndPassword } from 'firebase/auth';
 import { useTranslation } from 'react-i18next';
 import { auth } from '../firebase.js';
+import FieldHint from '../components/FieldHint.jsx';
+import SkyMark from '../components/SkyMark.jsx';
+import { readingFont } from '../theme.js';
+import { MIN_PASSWORD_LENGTH, getAuthErrorMessage, isValidEmail } from '../utils/auth.js';
 import sunnyday from '../assets/sunnyday.svg';
 
 export default function LoginPage({ onSuccess }) {
@@ -27,6 +31,12 @@ export default function LoginPage({ onSuccess }) {
   const [error, setError] = useState('');
   const [showPwd, setShowPwd] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [emailTouched, setEmailTouched] = useState(false);
+
+  const isSignup = mode === 'signup';
+  const emailOk = isValidEmail(email);
+  const showEmailError = emailTouched && Boolean(email) && !emailOk;
+  const passwordOk = password.length >= MIN_PASSWORD_LENGTH;
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -40,13 +50,13 @@ export default function LoginPage({ onSuccess }) {
       }
       onSuccess?.();
     } catch (err) {
-      setError(err.message);
+      setError(getAuthErrorMessage(err, t));
     } finally {
       setLoading(false);
     }
   };
 
-  const cardTitle = mode === 'login' ? t('auth.loginTitle') : t('auth.signupTitle');
+  const cardTitle = isSignup ? t('auth.signupTitle') : t('auth.loginTitle');
 
   return (
     <Box
@@ -57,10 +67,8 @@ export default function LoginPage({ onSuccess }) {
       >
         <Stack spacing={0.5} alignItems="center" sx={{ textAlign: 'center' }}>
           <Stack direction="row" spacing={1} alignItems="center" justifyContent="center" sx={{ minWidth: 0 }}>
-            <Box component="span" role="img" aria-label="sun" sx={{ fontSize: '2.5rem', lineHeight: 1 }}>
-              ☀️
-            </Box>
-            <Typography variant="h5" component="span" noWrap>
+            <SkyMark size={40} />
+            <Typography variant="h4" component="h1" noWrap sx={{ fontFamily: readingFont }}>
               {t('auth.title')}
             </Typography>
           </Stack>
@@ -73,13 +81,13 @@ export default function LoginPage({ onSuccess }) {
         <Box
           component="img"
           src={sunnyday}
-          alt={t('auth.title')}
-          sx={{ my: { xs: 1, sm: 2 }, width: { xs: 240, sm: 300 }, height: 'auto', maxHeight: { xs: 180, sm: 250 } }}
+          alt=""
+          sx={{ filter: (t0) => (t0.palette.mode === 'dark' ? 'brightness(0.85)' : 'none'), my: { xs: 1, sm: 2 }, width: { xs: 240, sm: 300 }, height: 'auto', maxHeight: { xs: 180, sm: 250 } }}
         />
 
         <Card sx={{ maxWidth: 420, width: '100%' }}>
           <CardContent>
-            <Typography variant="h6" align="center" sx={{ mb: 2 }}>
+            <Typography variant="h6" component="h2" sx={{ mb: 2 }}>
               {cardTitle}
             </Typography>
           <Stack component="form" spacing={2} onSubmit={handleSubmit}>
@@ -88,6 +96,11 @@ export default function LoginPage({ onSuccess }) {
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
+              onBlur={() => setEmailTouched(true)}
+              error={showEmailError}
+              helperText={
+                showEmailError ? t('auth.emailInvalid') : isSignup && emailOk ? <FieldHint ok>{t('auth.emailOk')}</FieldHint> : null
+              }
               required
               autoComplete="email"
               fullWidth
@@ -97,6 +110,11 @@ export default function LoginPage({ onSuccess }) {
               type={showPwd ? 'text' : 'password'}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+              helperText={
+                isSignup ? (
+                  <FieldHint ok={passwordOk}>{t('auth.passwordRule', { count: MIN_PASSWORD_LENGTH })}</FieldHint>
+                ) : null
+              }
               required
               autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
               fullWidth
@@ -115,12 +133,19 @@ export default function LoginPage({ onSuccess }) {
               }}
             />
             {error && <Alert severity="error">{error}</Alert>}
-            <Button type="submit" variant="contained" size="large" disabled={loading}>
+            <Button type="submit" variant="contained" size="large" disabled={loading || (isSignup && (!emailOk || !passwordOk))}>
               {mode === 'login' ? t('auth.login') : t('auth.signup')}
             </Button>
             <Typography variant="body2" color="text.secondary">
               {mode === 'login' ? t('auth.noAccount') : t('auth.haveAccount')}{' '}
-              <Link component="button" onClick={() => setMode(mode === 'login' ? 'signup' : 'login')}>
+              <Link
+                component="button"
+                type="button"
+                onClick={() => {
+                  setError('');
+                  setMode(isSignup ? 'login' : 'signup');
+                }}
+              >
                 {mode === 'login' ? t('auth.createAccount') : t('auth.signIn')}
               </Link>
             </Typography>

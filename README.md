@@ -23,18 +23,22 @@ Diario personal con React 19 + Vite 7 + MUI 6 y Firebase (Auth + Realtime Databa
 ## Funcionalidades
 - Autenticación email/contraseña con Firebase.
 - Página de diario: calendario por día, creación/edición/eliminación de entradas, editor enriquecido, etiquetas (#tags), ánimo, borradores y autosave por sesión, filtro de calendario por etiquetas y renombrado global de etiquetas.
+- Al guardar, la entrada queda abierta en modo lectura; `Volver` sube un nivel (edición → lectura → lista). `Ctrl/Cmd + S` guarda.
+- Tema claro, oscuro o automático (menú de la cuenta > Apariencia), persistido en `localStorage`.
+- En pantallas táctiles: deslizar una entrada para editarla o eliminarla, y tira semanal para cambiar de día.
 - Perfil: actualizar nombre e idioma de la interfaz (es/en), importar entradas desde CSV, enviar verificación de correo y cambiar contraseña con reautenticación (requiere email verificado).
 - Navegación superior con avatar iniciales y menú Perfil, Acerca de y Logout.
 - Página Acerca de con resumen de uso, privacidad y requisitos de entorno.
 - Internacionalización con i18next; preferencia de idioma persistida en `localStorage`.
 
 ## Arquitectura rápida
-- [src/main.jsx](src/main.jsx): monta `<App/>` con `ThemeProvider` y `CssBaseline` usando el tema de [src/theme.js](src/theme.js).
+- [src/main.jsx](src/main.jsx): monta `<App/>` dentro de `ColorModeProvider` ([src/hooks/useColorMode.jsx](src/hooks/useColorMode.jsx)), que aplica el tema de [src/theme.js](src/theme.js).
 - [src/firebase.js](src/firebase.js): inicializa Firebase App/Auth/DB leyendo `import.meta.env.VITE_*`.
 - [src/i18n.js](src/i18n.js): recursos es/en y persistencia de idioma.
 - [src/App.jsx](src/App.jsx): gestiona sesión y navega entre Diario, Perfil y Acerca de.
 - Páginas: [src/pages/LoginPage.jsx](src/pages/LoginPage.jsx), [src/pages/JournalPage.jsx](src/pages/JournalPage.jsx), [src/pages/ProfilePage.jsx](src/pages/ProfilePage.jsx), [src/pages/AboutPage.jsx](src/pages/AboutPage.jsx).
-- Componentes clave: [TopNavBar](src/components/TopNavBar.jsx), [RichTextEditor](src/components/RichTextEditor.jsx), [TwoStepConfirmDialog](src/components/TwoStepConfirmDialog.jsx).
+- Componentes clave: [TopNavBar](src/components/TopNavBar.jsx), [RichTextEditor](src/components/RichTextEditor.jsx), [HoldConfirmDialog](src/components/HoldConfirmDialog.jsx), [SwipeRow](src/components/SwipeRow.jsx).
+- Transiciones (tarjeta → página, cambio de tema): [src/utils/viewTransition.js](src/utils/viewTransition.js).
 - Datos: [src/data/journalDb.js](src/data/journalDb.js) suscribe/guarda entradas y perfil.
 
 ## Scripts útiles
